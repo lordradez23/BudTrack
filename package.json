@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "vercel-build": "npm test && npm run build",
     "preview": "vite preview",
     "test": "vitest run",
     "db:types": "supabase gen types --project-id zoylzivsfdszwweospjz --schema public > src/database.types.ts"
