@@ -1,12 +1,13 @@
 import { createClient } from '@supabase/supabase-js'
 import { useSyncExternalStore } from 'react'
 import { type Category, type Data, readData, type Tx } from './budget'
+import type { Database, Tables } from './database.types'
 import { getData, getSync, nextEdit, onSaved, wipe, write } from './store'
 
 // Both values are public by design: row-level security decides what a signed-in person can reach.
-export const supabase = createClient('https://zoylzivsfdszwweospjz.supabase.co', 'sb_publishable_TdMxGmgWOVRI2cL8vQAaGg_BfQbBQZk')
+export const supabase = createClient<Database>('https://zoylzivsfdszwweospjz.supabase.co', 'sb_publishable_TdMxGmgWOVRI2cL8vQAaGg_BfQbBQZk')
 
-type Row = { id: string; category: string; cents: number; note: string; date: string; deleted: boolean; updated_at: string }
+type Row = Omit<Tables<'transactions'>, 'user_id'>
 type Cloud = { ready: boolean; user: string | null; email: string; recovery: boolean; state: 'idle' | 'syncing' | 'offline' | 'error'; error: string }
 let cloud: Cloud = { ready: false, user: null, email: '', recovery: false, state: 'idle', error: '' }
 const listeners = new Set<() => void>()
@@ -103,7 +104,7 @@ async function exchange(user: string) {
   for (let from = 0; ; from += 1000) {
     let query = supabase.from('transactions').select('id,category,cents,note,date,deleted,updated_at').order('updated_at').order('id').range(from, from + 999)
     if (since) query = query.gte('updated_at', since)
-    const page = must(await query) as Row[]
+    const page = must(await query) ?? []
     pulled.push(...page)
     if (page.length < 1000) break
   }
@@ -128,7 +129,8 @@ async function exchange(user: string) {
   const next = empty || !settings ? local : changed || takeSettings ? readData({ ...settings, txs: [...txs.values()] }) : local
   store(next, { ...sync, cursor: pulled.at(-1)?.updated_at ?? cursor })
 }
-const sorted = (o: object) => Object.entries(o).sort(([a], [b]) => a.localeCompare(b))
+// A database check keeps budgets an object, which the generated types cannot express.
+const sorted = (o: unknown) => Object.entries(o as object).sort(([a], [b]) => a.localeCompare(b))
 
 /** Ties this device's entries to the account that just signed in. */
 function link(user: string) {
