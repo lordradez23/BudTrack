@@ -1,16 +1,17 @@
 export const EXPENSE_CATEGORIES = [
-  { id: 'home', name: 'Home & bills', share: 40, words: 'rent mortgage electric electricity water gas bill internet wifi phone insurance council utility utilities netflix spotify subscription' },
-  { id: 'groceries', name: 'Groceries', share: 15, words: 'grocery groceries supermarket market aldi lidl tesco walmart costco kroger safeway sainsburys shoprite food' },
-  { id: 'eating', name: 'Eating out', share: 10, words: 'restaurant lunch dinner breakfast brunch coffee cafe starbucks takeaway takeout pizza burger mcdonalds kfc doordash deliveroo ubereats bar drinks' },
-  { id: 'transport', name: 'Transport', share: 10, words: 'uber lyft bolt taxi bus train tram metro fuel petrol parking toll flight car' },
-  { id: 'shopping', name: 'Shopping', share: 8, words: 'amazon clothes shoes zara ikea shop shopping ebay gift electronics' },
+  { id: 'home', name: 'Home & bills', share: 40, words: 'rent mortgage electric electricity water gas bill internet wifi phone insurance council utility utilities netflix spotify subscription apple google hulu disney dstv gotv prepaid nepa ikedc ekedc airtime mtn glo airtel 9mobile verizon comcast vodafone broadband loan' },
+  { id: 'groceries', name: 'Groceries', share: 15, words: 'grocery groceries supermarket market aldi lidl tesco walmart costco kroger safeway sainsburys shoprite food spar waitrose asda morrisons carrefour kaufland rewe publix target ebeano justrite' },
+  { id: 'eating', name: 'Eating out', share: 10, words: 'restaurant lunch dinner breakfast brunch coffee cafe starbucks takeaway takeout pizza burger mcdonalds kfc doordash deliveroo ubereats bar drinks chowdeck glovo dominos chipotle subway nandos eats' },
+  { id: 'transport', name: 'Transport', share: 10, words: 'uber lyft bolt taxi bus train tram metro fuel petrol parking toll flight shell exxon chevron bp total airline ryanair indrive' },
+  { id: 'shopping', name: 'Shopping', share: 8, words: 'amazon clothes shoes zara ikea shop shopping ebay gift electronics jumia konga aliexpress temu shein hm asos' },
   { id: 'fun', name: 'Fun', share: 7, words: 'cinema movie movies game games concert ticket tickets steam party holiday hobby book books' },
-  { id: 'health', name: 'Health', share: 5, words: 'pharmacy doctor dentist gym medicine haircut hospital optician vitamins therapy' },
+  { id: 'health', name: 'Health', share: 5, words: 'pharmacy doctor dentist gym medicine haircut hospital optician vitamins therapy clinic cvs walgreens boots medical' },
   { id: 'other', name: 'Everything else', share: 5, words: '' },
 ] as const
 
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number]['id']
-export type Category = ExpenseCategory | 'income'
+/** `transfer` is money moved between your own accounts: neither earned nor spent. */
+export type Category = ExpenseCategory | 'income' | 'transfer'
 
 /** Amounts are integer hundredths; dates are local calendar days, YYYY-MM-DD. */
 export type Tx = { id: string; category: Category; cents: number; note: string; date: string }
@@ -41,11 +42,12 @@ export function parseAmount(text: string): number | null {
 }
 
 export const sum = (txs: Tx[]) => txs.reduce((total, t) => total + t.cents, 0)
-export const isExpense = (t: Tx) => t.category !== 'income'
+export const isExpense = (t: Tx): t is Tx & { category: ExpenseCategory } => t.category !== 'income' && t.category !== 'transfer'
+export const isIncome = (t: Tx) => t.category === 'income'
 
 export function spentByCategory(txs: Tx[]) {
   const out = Object.fromEntries(EXPENSE_CATEGORIES.map((c) => [c.id, 0])) as Record<ExpenseCategory, number>
-  for (const t of txs) if (t.category !== 'income') out[t.category] += t.cents
+  for (const t of txs) if (isExpense(t)) out[t.category] += t.cents
   return out
 }
 
@@ -92,7 +94,7 @@ export function monthSummary(txs: Tx[], budgets: Budgets, today: string) {
   const free = budget - homeCost - sum(bills.filter((t) => !isHome(t))) - (sum(daily) - dailyToday)
   return {
     month, day, days, spent, budget, bills, byCategory,
-    income: sum(all.filter((t) => !isExpense(t))),
+    income: sum(all.filter(isIncome)),
     left: budget - spent,
     setAside: homeCost - byCategory.home,
     // Today's share is fixed at the start of the day, so spending now lowers today, not every later day.
@@ -133,8 +135,8 @@ export function insights(txs: Tx[], budgets: Budgets, today: string): Insight[] 
     const change = now[category] - then[category]
     if (cap && now[category] > cap) out.push({ tone: 'danger', kind: 'over', category, cents: now[category] - cap })
     else if (cap && ahead && ahead[category] > cap * 1.05) out.push({ tone: 'warn', kind: 'pace', category, cents: ahead[category] - cap })
-    else if (then[category] && change > then[category] * 0.25) out.push({ tone: 'warn', kind: 'up', category, cents: change })
-    else if (then[category] && change < then[category] * -0.25) out.push({ tone: 'good', kind: 'down', category, cents: -change })
+    else if (category !== 'home' && then[category] && change > then[category] * 0.25) out.push({ tone: 'warn', kind: 'up', category, cents: change })
+    else if (category !== 'home' && now[category] && then[category] && change < then[category] * -0.25) out.push({ tone: 'good', kind: 'down', category, cents: -change })
   }
   const rank = { danger: 0, warn: 1, good: 2 }
   return out.sort((a, b) => rank[a.tone] - rank[b.tone] || b.cents - a.cents)
@@ -149,7 +151,7 @@ export function guessCategory(note: string, txs: Tx[]): ExpenseCategory | null {
   const full = words.join(' ')
   const past = txs.filter(isExpense).sort((a, b) => b.date.localeCompare(a.date))
   const match = past.find((t) => wordsOf(t.note).join(' ') === full) ?? past.find((t) => wordsOf(t.note)[0] === words[0])
-  if (match) return match.category as ExpenseCategory
+  if (match) return match.category
   return EXPENSE_CATEGORIES.find((c) => words.some((w) => c.words.split(' ').includes(w)))?.id ?? null
 }
 
@@ -173,10 +175,10 @@ export function readData(value: unknown): Data {
   const ids = new Set<string>(EXPENSE_CATEGORIES.map((c) => c.id))
   const seen = new Set<string>()
   const txs = v.txs.map((t) => {
-    if (!t || typeof t.id !== 'string' || seen.has(t.id) || !isCents(t.cents) || !isDay(t.date) || typeof t.note !== 'string' || !(ids.has(t.category) || t.category === 'income'))
+    if (!t || typeof t.id !== 'string' || !t.id || t.id.length > 64 || seen.has(t.id) || !isCents(t.cents) || !isDay(t.date) || typeof t.note !== 'string' || !(ids.has(t.category) || t.category === 'income' || t.category === 'transfer'))
       throw new Error('This file has a damaged entry')
     seen.add(t.id)
-    return { id: t.id, category: t.category, cents: t.cents, note: t.note, date: t.date }
+    return { id: t.id, category: t.category, cents: t.cents, note: t.note.slice(0, 200), date: t.date }
   })
   const budgets: Budgets = {}
   for (const [id, cents] of Object.entries(v.budgets)) {

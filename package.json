@@ -12,9 +12,11 @@
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",
     "@fontsource-variable/nunito": "^5.3.1",
-    "lucide-react": "^1.96.0",
+    "@phosphor-icons/react": "2.1.10",
+    "@supabase/supabase-js": "2.121.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "read-excel-file": "9.3.32"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",

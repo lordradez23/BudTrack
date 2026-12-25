@@ -62,14 +62,14 @@ describe('forecast and insights', () => {
     expect(f.home).toBe(50000)
   })
   it('ranks overspending first', () => {
-    const txs = [tx('2026-12-02', 5000), tx('2026-12-02', 2000, 'fun'), tx('2026-11-02', 9000, 'health')]
+    const txs = [tx('2026-12-02', 5000), tx('2026-12-02', 2000, 'fun'), tx('2026-11-02', 9000, 'health'), tx('2026-12-02', 1000, 'health')]
     expect(insights(txs, { groceries: 4000, fun: 3000 }, '2026-12-10').map((i) => i.kind)).toEqual(['over', 'pace', 'down'])
   })
   it('adds up day by day', () => expect(cumulative([tx('2026-12-01', 1), tx('2026-12-03', 2)], '2026-12', 4)).toEqual([1, 1, 3, 3]))
 })
 
 describe('category guesses', () => {
-  it('knows common words', () => expect(guessCategory('Morning coffee', [])).toBe('eating'))
+  it('knows common words', () => { expect(guessCategory('Morning coffee', [])).toBe('eating'); expect(guessCategory('Uber Eats', [])).toBe('eating') })
   it('learns from past choices', () => expect(guessCategory('coffee beans', [tx('2026-12-01', 5, 'groceries', 'Coffee')])).toBe('groceries'))
   it('admits when it does not know', () => expect(guessCategory('zzz', [])).toBeNull())
 })

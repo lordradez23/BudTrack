@@ -1,14 +1,21 @@
-import { Bus, HeartPulse, House, type LucideIcon, Shapes, ShoppingBag, ShoppingBasket, Ticket, Utensils, Wallet, X } from 'lucide-react'
-import { type CSSProperties, type ReactNode, useEffect, useId, useRef } from 'react'
-import { type Category, EXPENSE_CATEGORIES } from './budget'
+import { ArrowDownLeft, ArrowsLeftRight, Car, FilmSlate, FirstAid, ForkKnife, Handbag, HouseLine, type Icon, ShoppingCartSimple, SquaresFour, X } from '@phosphor-icons/react'
+import { type ReactNode, useEffect, useId, useRef } from 'react'
+import { type Category, type Data, EXPENSE_CATEGORIES, type ExpenseCategory, isExpense, isIncome, parseDay, type Tx } from './budget'
 
-export type Money = (cents: number) => string
+export type Open = { kind: 'tx'; tx?: Tx } | { kind: 'budget'; id: ExpenseCategory | 'total' } | { kind: 'settings' } | { kind: 'account' } | null
+export type Toast = { text: string; undo?: () => void }
+export type View = { data: Data; today: string; money: Money; open: (o: Open) => void; commit: (d: Data) => boolean; notify: (t: Toast) => void }
+
+export type Money = (cents: number, whole?: boolean) => string
 export const moneyIn = (currency: string): Money => {
-  const f = new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'narrowSymbol', trailingZeroDisplay: 'stripIfInteger' } as Intl.NumberFormatOptions)
-  return (cents) => f.format(cents / 100)
+  const options = { style: 'currency', currency, currencyDisplay: 'narrowSymbol', trailingZeroDisplay: 'stripIfInteger' } as Intl.NumberFormatOptions
+  const exact = new Intl.NumberFormat(undefined, options)
+  const rounded = new Intl.NumberFormat(undefined, { ...options, maximumFractionDigits: 0 })
+  return (cents, whole) => (whole ? rounded : exact).format(cents / 100)
 }
 export const symbolOf = (currency: string) =>
   new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).formatToParts(0).find((p) => p.type === 'currency')!.value
+export const monthName = (month: string, opts: Intl.DateTimeFormatOptions = { month: 'long' }) => parseDay(`${month}-01`).toLocaleDateString(undefined, opts)
 
 // Stored amounts have two decimals, so three-decimal currencies are left out.
 const CURRENCIES = ['USD', 'EUR', 'GBP', 'NGN', 'GHS', 'KES', 'ZAR', 'INR', 'CAD', 'AUD', 'JPY', 'CNY', 'BRL', 'MXN', 'AED', 'CHF', 'PHP', 'SGD']
@@ -25,14 +32,28 @@ export function CurrencySelect({ value, onChange }: { value: string; onChange: (
   )
 }
 
-const LOOK: Record<Category, [LucideIcon, number]> = {
-  home: [House, 250], groceries: [ShoppingBasket, 145], eating: [Utensils, 50], transport: [Bus, 220],
-  shopping: [ShoppingBag, 345], fun: [Ticket, 300], health: [HeartPulse, 20], other: [Shapes, 95], income: [Wallet, 165],
+const ICONS: Record<Category, Icon> = {
+  home: HouseLine, groceries: ShoppingCartSimple, eating: ForkKnife, transport: Car, shopping: Handbag,
+  fun: FilmSlate, health: FirstAid, other: SquaresFour, income: ArrowDownLeft, transfer: ArrowsLeftRight,
 }
-export const categoryName = (id: Category) => (id === 'income' ? 'Income' : EXPENSE_CATEGORIES.find((c) => c.id === id)!.name)
+export const categoryName = (id: Category) => (id === 'income' ? 'Income' : id === 'transfer' ? 'Own transfer' : EXPENSE_CATEGORIES.find((c) => c.id === id)!.name)
 export function CategoryIcon({ id }: { id: Category }) {
-  const [Icon, hue] = LOOK[id]
-  return <span className="tile" style={{ '--h': hue } as CSSProperties} aria-hidden="true"><Icon size={20} /></span>
+  const Glyph = ICONS[id]
+  return <span className="tile" aria-hidden="true"><Glyph size={20} /></span>
+}
+
+export function Row({ tx, money, open, showDate }: { tx: Tx; money: Money; open: View['open']; showDate?: boolean }) {
+  const name = categoryName(tx.category)
+  const sub = [tx.note && name, showDate && parseDay(tx.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })].filter(Boolean).join(' · ')
+  return (
+    <li>
+      <button className="row" onClick={() => open({ kind: 'tx', tx })}>
+        <CategoryIcon id={tx.category} />
+        <span className="row-text"><b>{tx.note || name}</b>{sub && <small>{sub}</small>}</span>
+        <span className={`num ${isIncome(tx) ? 'plus' : isExpense(tx) ? '' : 'neutral'}`}>{isIncome(tx) ? '+' : ''}{money(tx.cents)}</span>
+      </button>
+    </li>
+  )
 }
 
 /** Bottom sheet on phones, centred dialog on wide screens. Children close it through `close` so focus returns. */
@@ -69,6 +90,14 @@ export function AmountField({ label, currency, value, onChange, error, autoFocus
         <input id={id} inputMode="decimal" autoComplete="off" placeholder="0" value={value} data-autofocus={autoFocus || undefined} onChange={(e) => onChange(e.target.value)} aria-invalid={!!error} aria-describedby={error ? `${id}-e` : undefined} />
       </div>
       {error && <p className="error" id={`${id}-e`} role="alert">{error}</p>}
+    </div>
+  )
+}
+
+export function Segments<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (v: T) => void }) {
+  return (
+    <div className="segments" role="group" aria-label={label}>
+      {options.map(([id, name]) => <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}>{name}</button>)}
     </div>
   )
 }
