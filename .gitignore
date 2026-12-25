@@ -1,0 +1,16 @@
+node_modules
+dist
+dev-dist
+*.log
+.vercel
+.env*
+!.env.example
+.playwright-mcp
+# Bank statements must never reach a public repo.
+*.csv
+*.ofx
+*.qfx
+*.xls
+*.xlsx
+*.pdf
+budtrack-*.json
