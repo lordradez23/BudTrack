@@ -166,7 +166,63 @@ export function cumulative(txs: Tx[], month: string, through = daysInMonth(month
   return daily.map((c) => (total += c))
 }
 
-export type Data = { txs: Tx[]; budgets: Budgets; currency: string }
+/** Money to move to an investment platform every month. Day 31 means the last day. */
+export type Plan = { id: string; name: string; cents: number; day: number }
+export const PLATFORMS = [
+  { id: 'stanbic', name: 'Stanbic MMF' },
+  { id: 'bamboo', name: 'Bamboo' },
+  { id: 'treasury', name: 'Treasury Bill' },
+  { id: 'northquest', name: 'Northquest' },
+]
+/** The reminder server applies the same rule: a transfer named after the platform means it was sent. */
+export const planDone = (txs: Tx[], plan: Plan, month: string) => txs.some((t) => t.category === 'transfer' && t.note === plan.name && monthOf(t.date) === month)
+
+export function readPlans(value: unknown): Plan[] {
+  if (value === undefined) return [] // saved before plans existed
+  const plans = value as Plan[]
+  if (!Array.isArray(plans) || plans.length > 20 || new Set(plans.map((p) => p?.id)).size !== plans.length) throw new Error('This file has damaged investment plans')
+  return plans.map((p) => {
+    if (!p || typeof p.id !== 'string' || !p.id || p.id.length > 64 || typeof p.name !== 'string' || p.name.length > 40 || !isCents(p.cents) || !Number.isInteger(p.day) || p.day < 1 || p.day > 31) throw new Error('This file has a damaged investment plan')
+    return { id: p.id, name: p.name, cents: p.cents, day: p.day }
+  })
+}
+
+/** For income without a fixed date: what was in hand before any entry dated `since` or later, and how many days money should last. */
+export type Cash = { cents: number; since: string; days: number }
+
+const cashFlow = (txs: Tx[], since: string, today: string) =>
+  txs.reduce((total, t) => (t.date < since || t.date > today ? total : isIncome(t) ? total + t.cents : total - t.cents), 0)
+
+/** Records what someone has right now, so that entries already added today are not counted twice. */
+export const startCash = (txs: Tx[], have: number, days: number, today: string): Cash => ({ cents: have - cashFlow(txs, today, today), since: today, days })
+
+export function cashSummary(txs: Tx[], plans: Plan[], cash: Cash, today: string) {
+  const have = cash.cents + cashFlow(txs, cash.since, today)
+  const end = isoDay(new Date(parseDay(today).setDate(+today.slice(8) + cash.days - 1)))
+  const month = monthOf(today)
+  const dueBy = (m: string, day: number) => `${m}-${pad(Math.min(day, daysInMonth(m)))}` <= end
+  // Bills and investments that fall inside the stretch this money has to cover.
+  const held = [month, shiftMonth(month, 1)].reduce(
+    (total, m) =>
+      total +
+      sum(expectedBills(txs, m).filter((t) => dueBy(m, +t.date.slice(8)))) +
+      plans.reduce((a, p) => a + (!planDone(txs, p, m) && dueBy(m, p.day) ? p.cents : 0), 0),
+    0,
+  )
+  const spentToday = sum(txs.filter((t) => t.date === today && isExpense(t) && t.category !== 'home'))
+  const free = have + spentToday - held
+  // Always spread over the full stretch, so extra money never lowers the number and late money never empties it.
+  return { have, held, free, safeToday: Math.floor(free / cash.days) - spentToday }
+}
+
+export function readCash(value: unknown): Cash | null {
+  if (value === undefined || value === null) return null
+  const { cents, since, days } = value as Cash
+  if (!Number.isSafeInteger(cents) || !isDay(since) || !Number.isInteger(days) || days < 1 || days > 31) throw new Error('This file has a damaged balance')
+  return { cents, since, days }
+}
+
+export type Data = { txs: Tx[]; budgets: Budgets; currency: string; plans: Plan[]; cash: Cash | null }
 
 /** Checks stored or imported JSON. Throws instead of silently dropping someone's records. */
 export function readData(value: unknown): Data {
@@ -186,5 +242,5 @@ export function readData(value: unknown): Data {
     budgets[id as ExpenseCategory] = cents
   }
   if (typeof v.currency !== 'string' || !/^[A-Z]{3}$/.test(v.currency)) throw new Error('This file has no currency')
-  return { txs, budgets, currency: v.currency }
+  return { txs, budgets, currency: v.currency, plans: readPlans(v.plans), cash: readCash(v.cash) }
 }

@@ -1,21 +1,32 @@
-import { Bank, CalendarCheck, CloudSlash, Gear, Plus, UserCircle } from '@phosphor-icons/react'
+import { Bank, CalendarCheck, CloudSlash, Coins, DeviceMobile, Gear, Plus, UserCircle, X } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { type Category, EXPENSE_CATEGORIES, insights, isExpense, isIncome, isoDay, monthOf, monthSummary, parseDay, sum, type Tx } from './budget'
+import { cashSummary, type Category, EXPENSE_CATEGORIES, insights, isExpense, isIncome, isoDay, monthOf, monthSummary, parseDay, planDone, sum, type Tx } from './budget'
 import { useCloud } from './cloud'
 import { InsightCard } from './insights'
+import { PlanRow } from './invest'
+import { installApp, useCanInstall } from './store'
 import { Bar, CategoryIcon, categoryName, monthName, Row, type View } from './ui'
 
 const byNewest = (a: Tx, b: Tx) => b.date.localeCompare(a.date)
 const LIMIT = 100
 
-export function Home({ data, today, money, open, commit }: View) {
+const INSTALL_HIDDEN = 'budtrack-install-hidden'
+
+export function Home(view: View) {
+  const { data, today, money, open, commit } = view
   const cloud = useCloud()
+  const canInstall = useCanInstall()
+  const [hidden, setHidden] = useState(() => !!localStorage.getItem(INSTALL_HIDDEN))
+  const toInvest = data.plans.filter((p) => !planDone(data.txs, p, monthOf(today)))
   const s = monthSummary(data.txs, data.budgets, today)
+  const cash = data.cash && cashSummary(data.txs, data.plans, data.cash, today)
   const over = s.left < 0
   const daysLeft = s.days - s.day + 1
   const alerts = insights(data.txs, data.budgets, today).filter((i) => i.tone !== 'good').slice(0, 3)
   const recent = [...data.txs].reverse().sort(byNewest).slice(0, 6)
-  const [label, amount] = !s.budget ? ['Spent this month', s.spent] : over ? ['Over budget this month', -s.left] : s.safeToday < 0 ? ['Past today’s share by', -s.safeToday] : ['Safe to spend today', s.safeToday]
+  const [label, amount] = cash
+    ? cash.have < 0 ? ['Spent more than came in', -cash.have] : cash.free < 0 ? ['Still needed for bills and investing', -cash.free] : cash.safeToday < 0 ? ['Past today’s share by', -cash.safeToday] : ['Safe to spend today', cash.safeToday]
+    : !s.budget ? ['Spent this month', s.spent] : over ? ['Over budget this month', -s.left] : s.safeToday < 0 ? ['Past today’s share by', -s.safeToday] : ['Safe to spend today', s.safeToday]
   const tight = EXPENSE_CATEGORIES.map((c) => ({ ...c, cap: data.budgets[c.id] ?? 0, spent: s.byCategory[c.id] })).filter((c) => c.cap > 0).sort((a, b) => b.spent / b.cap - a.spent / a.cap).slice(0, 4)
   return (
     <>
@@ -31,15 +42,20 @@ export function Home({ data, today, money, open, commit }: View) {
         <section className="hero" aria-label="This month">
           <p>{label}</p>
           <strong>{money(amount)}</strong>
-          {s.budget > 0 ? (
+          {data.cash && cash ? (
+            <>
+              <p>{money(cash.have)} to last {data.cash.days} days{cash.held > 0 && `, ${money(cash.held)} of it held for bills and investing`}</p>
+              <button className="btn" onClick={() => open({ kind: 'tx', income: true })}><Plus size={20} aria-hidden="true" />Add money that came in</button>
+            </>
+          ) : s.budget > 0 ? (
             <>
               <p>{daysLeft === 1 ? 'Last day of the month' : `${daysLeft} days left`}{s.setAside > 0 && `, ${money(s.setAside)} set aside for bills`}</p>
               <Bar value={s.spent} max={s.budget} mark={s.day / s.days} />
             </>
-          ) : <button className="btn" onClick={() => open({ kind: 'budget', id: 'total' })}>Set a monthly budget</button>}
+          ) : <button className="btn" onClick={() => open({ kind: 'budget', id: 'total' })}>Set up your money</button>}
           <dl>
             <div><dt>Spent</dt><dd className="num">{money(s.spent, true)}</dd></div>
-            <div><dt>{over ? 'Over by' : 'Left'}</dt><dd className="num">{money(Math.abs(s.left), true)}</dd></div>
+            <div><dt>{cash ? 'You have' : over ? 'Over by' : 'Left'}</dt><dd className="num">{money(cash ? cash.have : Math.abs(s.left), true)}</dd></div>
             <div><dt>Money in</dt><dd className="num">{money(s.income, true)}</dd></div>
           </dl>
         </section>
@@ -69,13 +85,21 @@ export function Home({ data, today, money, open, commit }: View) {
           )}
         </section>
 
-        {(alerts.length > 0 || s.bills.length > 0) && (
+        {(alerts.length > 0 || s.bills.length > 0 || toInvest.length > 0 || !data.plans.length || (canInstall && !hidden)) && (
           <div className="stack side">
+            {canInstall && !hidden && (
+              <section className="card promo">
+                <span className="tile" aria-hidden="true"><DeviceMobile size={20} /></span>
+                <span className="row-text"><b>Install BudTrack</b><small>Opens from your home screen, even offline</small></span>
+                <button className="btn small" onClick={installApp}>Install</button>
+                <button className="icon-btn" aria-label="Hide" onClick={() => { localStorage.setItem(INSTALL_HIDDEN, '1'); setHidden(true) }}><X size={20} aria-hidden="true" /></button>
+              </section>
+            )}
             {alerts.length > 0 && <ul className="notes" aria-label="Worth a look">{alerts.map((i) => <InsightCard key={i.category} item={i} money={money} today={today} />)}</ul>}
             {s.bills.length > 0 && (
               <section className="card">
                 <h2><CalendarCheck size={22} aria-hidden="true" />Still to come</h2>
-                <p className="hint">You paid these in each of the last two months, so today’s number already allows for them.</p>
+                <p className="hint">You paid these in each of the last two months. {cash ? 'Money is held back for them as they get close.' : 'Today’s number already allows for them.'}</p>
                 <ul className="rows">
                   {s.bills.slice(0, 6).map((b) => (
                     <li key={b.id} className="row">
@@ -86,6 +110,19 @@ export function Home({ data, today, money, open, commit }: View) {
                   ))}
                 </ul>
               </section>
+            )}
+            {toInvest.length > 0 && (
+              <section className="card">
+                <div className="card-head"><h2><Coins size={22} aria-hidden="true" />Invest this month</h2><a className="link" href="#invest">Manage</a></div>
+                <ul className="rows">{toInvest.map((p) => <PlanRow key={p.id} plan={p} {...view} />)}</ul>
+              </section>
+            )}
+            {!data.plans.length && (
+              <a className="card promo" href="#invest">
+                <span className="tile" aria-hidden="true"><Coins size={20} /></span>
+                <span className="row-text"><b>Invest every month</b><small>Set reminders for your platforms</small></span>
+                <span className="link">Set up</span>
+              </a>
             )}
           </div>
         )}
@@ -138,12 +175,13 @@ export function Activity({ data, today, money, open }: View) {
 
 export function Budgets({ data, today, money, open }: View) {
   const s = monthSummary(data.txs, data.budgets, today)
+  const cash = data.cash && cashSummary(data.txs, data.plans, data.cash, today)
   return (
     <>
       <header className="page-head"><h1>Budgets</h1><a className="btn quiet small" href="#year">Suggest limits</a></header>
       <button className="card total" onClick={() => open({ kind: 'budget', id: 'total' })}>
-        <span><small>Each month</small><strong className="num">{money(s.budget)}</strong></span>
-        <span className="total-bar"><small>{money(s.spent)} spent so far</small><Bar value={s.spent} max={s.budget} mark={s.budget ? s.day / s.days : undefined} tone={s.left < 0 ? 'danger' : ''} /></span>
+        <span><small>{cash ? 'You have now' : 'Each month'}</small><strong className="num">{money(cash ? cash.have : s.budget)}</strong></span>
+        {cash ? <span className="total-bar"><small>{money(s.spent)} spent and {money(s.income)} in this month</small></span> : <span className="total-bar"><small>{money(s.spent)} spent so far</small><Bar value={s.spent} max={s.budget} mark={s.budget ? s.day / s.days : undefined} tone={s.left < 0 ? 'danger' : ''} /></span>}
         <span className="link">Change</span>
       </button>
       <ul className="budgets">

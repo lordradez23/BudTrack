@@ -1,7 +1,8 @@
 import { createClient } from '@supabase/supabase-js'
 import { useSyncExternalStore } from 'react'
-import { type Category, type Data, readData, type Tx } from './budget'
+import { type Category, type Data, readCash, readData, readPlans, type Tx } from './budget'
 import type { Database, Tables } from './database.types'
+import { refreshPush, turnOffPush } from './push'
 import { getData, getSync, nextEdit, onSaved, wipe, write } from './store'
 
 // Both values are public by design: row-level security decides what a signed-in person can reach.
@@ -62,7 +63,7 @@ async function exchange(user: string) {
     if (!write(data, sync)) throw new Error('No room to save on this device')
   }
 
-  const remote = must(await supabase.from('settings').select('budgets,currency,reset_at').maybeSingle())
+  const remote = must(await supabase.from('settings').select('budgets,currency,plans,cash,reset_at').maybeSingle())
   stillHere()
   let sync = getSync()
   if (!sync.linked) store(getData(), { ...sync, linked: true, reset: remote?.reset_at ?? null, settings: !remote && !!getData() })
@@ -90,11 +91,13 @@ async function exchange(user: string) {
   }
 
   const mine = getData()
+  let uploaded = false // `remote` was read before the upload, so taking settings from it would undo them.
   if (getSync().settings && mine) {
-    must(await supabase.from('settings').upsert({ user_id: user, budgets: mine.budgets, currency: mine.currency }))
+    must(await supabase.from('settings').upsert({ user_id: user, budgets: mine.budgets, currency: mine.currency, plans: mine.plans, cash: mine.cash }))
     stillHere()
+    uploaded = true
     const now = getData()
-    if (now?.budgets === mine.budgets && now?.currency === mine.currency) store(now, { ...getSync(), settings: false })
+    if (now?.budgets === mine.budgets && now?.currency === mine.currency && now?.plans === mine.plans && now?.cash === mine.cash) store(now, { ...getSync(), settings: false })
   }
 
   // A minute of overlap picks up writes that were still being committed during the last pull.
@@ -123,9 +126,9 @@ async function exchange(user: string) {
       changed = true
     }
   }
-  const takeSettings = remote && !sync.settings && remote.currency && (!local || JSON.stringify(sorted(remote.budgets)) !== JSON.stringify(sorted(local.budgets)) || remote.currency !== local.currency)
-  const settings = takeSettings ? { budgets: remote.budgets, currency: remote.currency } : local && { budgets: local.budgets, currency: local.currency }
-  const empty = !local && !txs.size && !Object.keys(remote?.budgets ?? {}).length
+  const takeSettings = remote && !uploaded && !sync.settings && remote.currency && (!local || JSON.stringify(sorted(remote.budgets)) !== JSON.stringify(sorted(local.budgets)) || remote.currency !== local.currency || JSON.stringify(readPlans(remote.plans)) !== JSON.stringify(local.plans) || JSON.stringify(readCash(remote.cash)) !== JSON.stringify(local.cash))
+  const settings = takeSettings ? { budgets: remote.budgets, currency: remote.currency, plans: remote.plans, cash: remote.cash } : local && { budgets: local.budgets, currency: local.currency, plans: local.plans, cash: local.cash }
+  const empty = !local && !txs.size && !Object.keys(remote?.budgets ?? {}).length && !remote?.cash
   const next = empty || !settings ? local : changed || takeSettings ? readData({ ...settings, txs: [...txs.values()] }) : local
   store(next, { ...sync, cursor: pulled.at(-1)?.updated_at ?? cursor })
 }
@@ -137,8 +140,10 @@ function link(user: string) {
   const sync = getSync()
   if (sync.user && sync.user !== user) {
     if (!confirm('This device holds entries from a different account. Remove them from this device and continue?')) return void supabase.auth.signOut({ scope: 'local' })
+    // Reminders set up by the other account must not keep arriving here.
+    void turnOffPush()
     wipe()
-  }
+  } else void refreshPush().catch(() => {})
   if (getSync().user !== user) {
     const n = nextEdit()
     write(getData(), { user, linked: false, cursor: null, reset: null, settings: false, pending: Object.fromEntries((getData()?.txs ?? []).map((t) => [t.id, n])) })
@@ -151,6 +156,7 @@ export async function signOut() {
   const { pending, settings } = getSync()
   const waiting = Object.keys(pending).length + (settings ? 1 : 0)
   if (waiting && !confirm(`${waiting} changes have not reached your account yet and will be lost. Sign out anyway?`)) return false
+  await turnOffPush()
   await supabase.auth.signOut({ scope: 'local' })
   return wipe()
 }
@@ -160,8 +166,10 @@ export async function deleteEverything() {
   const user = cloud.user
   if (!user) return void wipe()
   await running
+  await turnOffPush()
+  must(await supabase.from('push_subscriptions').delete().eq('user_id', user))
   must(await supabase.from('transactions').delete().eq('user_id', user))
-  const row = must(await supabase.from('settings').upsert({ user_id: user, budgets: {}, currency: getData()?.currency ?? 'USD', reset_at: new Date().toISOString() }).select('reset_at').single())
+  const row = must(await supabase.from('settings').upsert({ user_id: user, budgets: {}, plans: [], cash: null, currency: getData()?.currency ?? 'USD', reset_at: new Date().toISOString() }).select('reset_at').single())
   write(null, { user, linked: true, cursor: null, reset: row!.reset_at, settings: false, pending: {} })
 }
 

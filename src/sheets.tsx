@@ -1,16 +1,16 @@
-import { Bank, CloudCheck, CloudSlash, DeviceMobile, DownloadSimple, SignOut, Trash, UploadSimple, UserCircle } from '@phosphor-icons/react'
-import { type FormEvent, useRef, useState } from 'react'
-import { budgetTotal, type Category, type Data, EXPENSE_CATEGORIES, type ExpenseCategory, guessCategory, isExpense, isoDay, parseAmount, readData, splitBudget, type Tx } from './budget'
+import { Bank, CloudCheck, CloudSlash, Coins, DeviceMobile, DownloadSimple, SignOut, Trash, UploadSimple, UserCircle, Wallet } from '@phosphor-icons/react'
+import { type FormEvent, type ReactNode, useRef, useState } from 'react'
+import { budgetTotal, cashSummary, type Category, type Data, EXPENSE_CATEGORIES, type ExpenseCategory, guessCategory, isExpense, isoDay, parseAmount, readData, splitBudget, startCash, type Tx } from './budget'
 import { deleteEverything, endRecovery, signOut, supabase, syncNow, useCloud } from './cloud'
-import { install, save, useSync } from './store'
+import { installApp, save, useCanInstall, useSync } from './store'
 import { AmountField, CategoryIcon, categoryName, CurrencySelect, Segments, Sheet } from './ui'
 
 const AMOUNT_ERROR = 'Enter an amount above zero, like 12.50'
 const asText = (cents: number) => (cents / 100).toFixed(cents % 100 ? 2 : 0)
 
-type TxSheetProps = { data: Data; tx?: Tx; onSave: (tx: Tx) => boolean; onDelete: (tx: Tx) => void; onClosed: () => void }
-export function TxSheet({ data, tx, onSave, onDelete, onClosed }: TxSheetProps) {
-  const [kind, setKind] = useState<'expense' | 'income' | 'transfer'>(tx && (tx.category === 'income' || tx.category === 'transfer') ? tx.category : 'expense')
+type TxSheetProps = { data: Data; tx?: Tx; income?: boolean; onSave: (tx: Tx) => boolean; onDelete: (tx: Tx) => void; onClosed: () => void }
+export function TxSheet({ data, tx, income, onSave, onDelete, onClosed }: TxSheetProps) {
+  const [kind, setKind] = useState<'expense' | 'income' | 'transfer'>(tx && (tx.category === 'income' || tx.category === 'transfer') ? tx.category : income ? 'income' : 'expense')
   const [amount, setAmount] = useState(tx ? asText(tx.cents) : '')
   const [note, setNote] = useState(tx?.note ?? '')
   const [date, setDate] = useState(tx?.date ?? isoDay(new Date()))
@@ -62,24 +62,76 @@ export function TxSheet({ data, tx, onSave, onDelete, onClosed }: TxSheetProps) 
   )
 }
 
-export function BudgetSheet({ data, id, onSave, onClosed }: { data: Data; id: ExpenseCategory | 'total'; onSave: (d: Data) => boolean; onClosed: () => void }) {
-  const now = id === 'total' ? budgetTotal(data.budgets) : (data.budgets[id] ?? 0)
-  const [amount, setAmount] = useState(now ? asText(now) : '')
+/** Chooses between a fixed monthly budget and spending from money as it arrives. `data` is null during first setup. */
+export function MoneyForm({ data, currency, save, onSaved, children }: { data: Data | null; currency: string; save: (d: Data) => boolean; onSaved?: () => void; children?: ReactNode }) {
+  const today = isoDay(new Date())
+  const total = data ? budgetTotal(data.budgets) : 0
+  const have = data?.cash ? cashSummary(data.txs, data.plans, data.cash, today).have : 0
+  const [mode, setMode] = useState<'cash' | 'month'>(!data || data.cash ? 'cash' : 'month')
+  const [inHand, setInHand] = useState(have > 0 ? asText(have) : '')
+  const [monthly, setMonthly] = useState(total ? asText(total) : '')
+  const [days, setDays] = useState(data?.cash?.days ?? 7)
   const [error, setError] = useState('')
-  const submit = (e: FormEvent, close: () => void) => {
+  const submit = (e: FormEvent) => {
     e.preventDefault()
-    const zero = id !== 'total' && /^0*$/.test(amount.trim())
-    const cents = zero ? 0 : parseAmount(amount)
-    if (cents === null) return setError(AMOUNT_ERROR)
-    const budgets = id === 'total' ? splitBudget(cents, data.budgets) : { ...data.budgets, [id]: cents }
-    if (onSave({ ...data, budgets })) close()
+    const base = data ?? { txs: [], budgets: {}, currency, plans: [], cash: null }
+    if (mode === 'month') {
+      const cents = parseAmount(monthly)
+      if (!cents) return setError('Type what you plan to spend in a month, like 200000')
+      if (save({ ...base, budgets: splitBudget(cents, base.budgets), cash: null })) onSaved?.()
+      return
+    }
+    // Nothing in hand yet is a normal start.
+    const cents = /^[0.,\s]*$/.test(inHand) ? 0 : parseAmount(inHand)
+    if (cents === null) return setError('Type a number, like 50000')
+    if (save({ ...base, cash: startCash(base.txs, cents, days, today) })) onSaved?.()
   }
   return (
-    <Sheet title={id === 'total' ? 'Monthly budget' : categoryName(id)} onClosed={onClosed}>
+    <form className="stack" noValidate onSubmit={submit}>
+      <Segments label="How does your money come in?" value={mode} onChange={(m) => { setMode(m); setError('') }} options={[['cash', 'As it comes in'], ['month', 'Monthly budget']]} />
+      {mode === 'cash' ? (
+        <>
+          <p className="hint">For weekly or irregular income. Add money whenever it arrives, and BudTrack spreads what you really have.</p>
+          <AmountField label="Money you have now" currency={currency} value={inHand} onChange={(v) => { setInHand(v); setError('') }} error={error} />
+          <label className="field"><span>Make it last</span>
+            <select value={days} onChange={(e) => setDays(+e.target.value)}>
+              <option value={7}>1 week</option><option value={14}>2 weeks</option><option value={30}>1 month</option>
+            </select>
+          </label>
+        </>
+      ) : (
+        <>
+          <p className="hint">For a steady income. BudTrack shares one amount across the month{total > 0 && ', and your category limits scale to match'}.</p>
+          <AmountField label="Monthly budget" currency={currency} value={monthly} onChange={(v) => { setMonthly(v); setError('') }} error={error} />
+        </>
+      )}
+      {children}
+    </form>
+  )
+}
+
+export function BudgetSheet({ data, id, onSave, onClosed }: { data: Data; id: ExpenseCategory | 'total'; onSave: (d: Data) => boolean; onClosed: () => void }) {
+  const now = id === 'total' ? 0 : (data.budgets[id] ?? 0)
+  const [amount, setAmount] = useState(now ? asText(now) : '')
+  const [error, setError] = useState('')
+  if (id === 'total')
+    return (
+      <Sheet title="Your money" onClosed={onClosed}>
+        {(close) => <MoneyForm data={data} currency={data.currency} save={onSave} onSaved={close}><div className="actions"><button className="btn">Save</button></div></MoneyForm>}
+      </Sheet>
+    )
+  const submit = (e: FormEvent, close: () => void) => {
+    e.preventDefault()
+    const cents = /^0*$/.test(amount.trim()) ? 0 : parseAmount(amount)
+    if (cents === null) return setError(AMOUNT_ERROR)
+    if (onSave({ ...data, budgets: { ...data.budgets, [id]: cents } })) close()
+  }
+  return (
+    <Sheet title={categoryName(id)} onClosed={onClosed}>
       {(close) => (
         <form className="stack" noValidate onSubmit={(e) => submit(e, close)}>
           <AmountField label="Limit each month" currency={data.currency} value={amount} onChange={(v) => { setAmount(v); setError('') }} error={error} autoFocus />
-          <p className="hint">{id === 'total' ? 'Your category limits scale to match, keeping their proportions.' : 'Leave it empty for no limit.'}</p>
+          <p className="hint">Leave it empty for no limit.</p>
           <div className="actions"><button className="btn">Save limit</button></div>
         </form>
       )}
@@ -124,8 +176,9 @@ function SyncLine() {
   )
 }
 
-export function SettingsSheet({ data, onSave, onAccount, onClosed }: { data: Data; onSave: (d: Data) => boolean; onAccount: () => void; onClosed: () => void }) {
-  const [canInstall, setCanInstall] = useState(!!install.event)
+export function SettingsSheet({ data, onSave, onAccount, onMoney, onClosed }: { data: Data; onSave: (d: Data) => boolean; onAccount: () => void; onMoney: () => void; onClosed: () => void }) {
+  const canInstall = useCanInstall()
+  const installed = matchMedia('(display-mode: standalone)').matches
   const [busy, setBusy] = useState(false)
   const { user } = useCloud()
   const backup = () => {
@@ -152,10 +205,12 @@ export function SettingsSheet({ data, onSave, onAccount, onClosed }: { data: Dat
           <CurrencySelect value={data.currency} onChange={(currency) => onSave({ ...data, currency })} />
           <p className="hint">Changes the symbol only. Amounts are not converted.</p>
           <div className="button-grid">
+            <button type="button" className="btn quiet" onClick={() => { close(); setTimeout(onMoney) }}><Wallet size={20} aria-hidden="true" />How money comes in</button>
+            <a className="btn quiet" href="#invest" onClick={close}><Coins size={20} aria-hidden="true" />Investment reminders</a>
             <a className="btn quiet" href="#import" onClick={close}><Bank size={20} aria-hidden="true" />Add bank history</a>
             <button type="button" className="btn quiet" onClick={backup}><DownloadSimple size={20} aria-hidden="true" />Save a backup</button>
             <RestoreButton current={data} />
-            {canInstall && <button type="button" className="btn quiet" onClick={() => { void install.event?.prompt(); install.event = null; setCanInstall(false) }}><DeviceMobile size={20} aria-hidden="true" />Install app</button>}
+            {!installed && <button type="button" className="btn quiet" onClick={() => canInstall ? installApp() : alert('In Chrome, open the ⋮ menu and choose “Add to Home screen”, then “Install”. On iPhone, use Share, then “Add to Home Screen”. If BudTrack is already installed, open it from your home screen.')}><DeviceMobile size={20} aria-hidden="true" />Install app</button>}
             {user && <button type="button" className="btn quiet" onClick={async () => { if (await signOut()) close() }}><SignOut size={20} aria-hidden="true" />Sign out</button>}
             <button type="button" className="btn quiet danger" disabled={busy} onClick={() => void erase(close)}><Trash size={20} aria-hidden="true" />{busy ? 'Deleting…' : 'Delete everything'}</button>
           </div>

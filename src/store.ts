@@ -89,7 +89,7 @@ export function save(next: Data): boolean {
     const pending = { ...sync.pending }
     const n = nextEdit()
     for (const id of changedIds(data?.txs ?? [], next.txs)) pending[id] = n
-    nextSync = { ...sync, pending, settings: sync.settings || data?.budgets !== next.budgets || data?.currency !== next.currency }
+    nextSync = { ...sync, pending, settings: sync.settings || data?.budgets !== next.budgets || data?.currency !== next.currency || data?.plans !== next.plans || data?.cash !== next.cash }
   }
   const ok = write(next, nextSync)
   if (ok) saved.forEach((l) => l())
@@ -103,9 +103,19 @@ export const useData = () => useSyncExternalStore(subscribe, getData)
 export const useSync = () => useSyncExternalStore(subscribe, getSync)
 
 type InstallEvent = Event & { prompt(): Promise<unknown> }
-export const install: { event: InstallEvent | null } = { event: null }
+const install: { event: InstallEvent | null } = { event: null }
+const setInstall = (event: InstallEvent | null) => {
+  install.event = event
+  emit()
+}
 addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault()
-  install.event = e as InstallEvent
+  setInstall(e as InstallEvent)
 })
-addEventListener('appinstalled', () => (install.event = null))
+addEventListener('appinstalled', () => setInstall(null))
+/** True once the browser offers to install the app. */
+export const useCanInstall = () => useSyncExternalStore(subscribe, () => !!install.event)
+export function installApp() {
+  void install.event?.prompt()
+  setInstall(null)
+}

@@ -1,4 +1,4 @@
-const flat = { padding: 0, resizeOptions: { background: '#1b4d3b' } }
+const flat = { padding: 0, resizeOptions: { background: '#c3daf6' } }
 export default {
   images: ['public/logo.svg'],
   preset: {

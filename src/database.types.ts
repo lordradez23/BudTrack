@@ -14,10 +14,37 @@ export type Database = {
   }
   public: {
     Tables: {
+      push_subscriptions: {
+        Row: {
+          auth: string
+          endpoint: string
+          p256dh: string
+          time_zone: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          auth: string
+          endpoint: string
+          p256dh: string
+          time_zone: string
+          user_id?: string
+        }
+        Update: {
+          auth?: string
+          endpoint?: string
+          p256dh?: string
+          time_zone?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       settings: {
         Row: {
           budgets: NonNullable<Json>
+          cash: Json | null
           currency: string
+          plans: NonNullable<Json>
           reset_at: string | null
           updated_at: string
           user_id: string
@@ -25,14 +52,18 @@ export type Database = {
         ComputedFields: never
         Insert: {
           budgets?: NonNullable<Json>
+          cash?: Json | null
           currency: string
+          plans?: NonNullable<Json>
           reset_at?: string | null
           updated_at?: string
           user_id?: string
         }
         Update: {
           budgets?: NonNullable<Json>
+          cash?: Json | null
           currency?: string
+          plans?: NonNullable<Json>
           reset_at?: string | null
           updated_at?: string
           user_id?: string

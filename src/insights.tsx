@@ -38,7 +38,8 @@ function Month({ data, today, money }: View) {
   const notes = current ? insights(data.txs, data.budgets, today) : []
   const ahead = current ? forecast(data.txs, today) : null
   const end = ahead && Object.values(ahead).reduce((a, b) => a + b, 0)
-  const budget = Object.values(data.budgets satisfies Budgets).reduce((a, b) => a + b, 0)
+  // Category limits are not a full budget when money is spent as it comes in.
+  const budget = data.cash ? 0 : Object.values(data.budgets satisfies Budgets).reduce((a, b) => a + b, 0)
   return (
     <div className="columns wide-left">
       <section className="card">

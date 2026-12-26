@@ -2,7 +2,7 @@ import { ArrowDownLeft, ArrowsLeftRight, Car, FilmSlate, FirstAid, ForkKnife, Ha
 import { type ReactNode, useEffect, useId, useRef } from 'react'
 import { type Category, type Data, EXPENSE_CATEGORIES, type ExpenseCategory, isExpense, isIncome, parseDay, type Tx } from './budget'
 
-export type Open = { kind: 'tx'; tx?: Tx } | { kind: 'budget'; id: ExpenseCategory | 'total' } | { kind: 'settings' } | { kind: 'account' } | null
+export type Open = { kind: 'tx'; tx?: Tx; income?: boolean } | { kind: 'budget'; id: ExpenseCategory | 'total' } | { kind: 'plan'; id: string } | { kind: 'settings' } | { kind: 'account' } | null
 export type Toast = { text: string; undo?: () => void }
 export type View = { data: Data; today: string; money: Money; open: (o: Open) => void; commit: (d: Data) => boolean; notify: (t: Toast) => void }
 

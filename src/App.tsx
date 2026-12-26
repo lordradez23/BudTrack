@@ -1,13 +1,14 @@
-import { Bank, ChartDonut, ChartLineUp, HouseSimple, ListBullets, Plus } from '@phosphor-icons/react'
+import { Bank, ChartDonut, Coins, ChartLineUp, HouseSimple, ListBullets, Plus } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
-import { type Data, isoDay, parseAmount, splitBudget, type Tx } from './budget'
+import { type Data, isoDay, type Tx } from './budget'
 import { useCloud } from './cloud'
 import { Import } from './importer'
 import { Insights } from './insights'
+import { Invest, PlanSheet } from './invest'
 import { Activity, Budgets, Home } from './pages'
-import { AccountSheet, BudgetSheet, RestoreButton, SettingsSheet, TxSheet } from './sheets'
+import { AccountSheet, BudgetSheet, RestoreButton, SettingsSheet, MoneyForm, TxSheet } from './sheets'
 import { getData, save, useData } from './store'
-import { AmountField, CurrencySelect, moneyIn, type Open, type Toast, type View } from './ui'
+import { CurrencySelect, moneyIn, type Open, type Toast, type View } from './ui'
 
 const TABS = [
   { id: 'home', name: 'Home', Icon: HouseSimple },
@@ -15,7 +16,7 @@ const TABS = [
   { id: 'budgets', name: 'Budgets', Icon: ChartDonut },
   { id: 'insights', name: 'Insights', Icon: ChartLineUp },
 ] as const
-const PAGES = { home: Home, activity: Activity, budgets: Budgets, insights: Insights, year: Insights, import: Import }
+const PAGES = { home: Home, activity: Activity, budgets: Budgets, insights: Insights, year: Insights, import: Import, invest: Invest }
 type Page = keyof typeof PAGES
 const currentPage = (): Page => { const id = location.hash.slice(1); return Object.hasOwn(PAGES, id) ? (id as Page) : 'home' }
 
@@ -30,10 +31,14 @@ export function App() {
   useEffect(() => {
     const onHash = () => { setPage(currentPage()); scrollTo(0, 0) }
     const onWake = () => setToday(isoDay(new Date()))
+    // A tapped reminder asks an already open window to show the Investing page.
+    const onReminder = (e: MessageEvent) => { if (e.data === 'invest') location.hash = 'invest' }
+    navigator.serviceWorker?.addEventListener('message', onReminder)
     addEventListener('hashchange', onHash)
     document.addEventListener('visibilitychange', onWake)
     const timer = setInterval(onWake, 60_000)
     return () => {
+      navigator.serviceWorker?.removeEventListener('message', onReminder)
       removeEventListener('hashchange', onHash)
       document.removeEventListener('visibilitychange', onWake)
       clearInterval(timer)
@@ -70,12 +75,14 @@ export function App() {
           <a key={id} href={`#${id}`} aria-current={tab === id ? 'page' : undefined} className={`tab nav-${id}`}><Icon size={24} weight={tab === id ? 'fill' : 'regular'} aria-hidden="true" /><span>{name}</span></a>
         ))}
         <a href="#import" aria-current={page === 'import' ? 'page' : undefined} className="tab nav-import"><Bank size={24} weight={page === 'import' ? 'fill' : 'regular'} aria-hidden="true" /><span>Bank history</span></a>
+        <a href="#invest" aria-current={page === 'invest' ? 'page' : undefined} className="tab nav-import"><Coins size={24} weight={page === 'invest' ? 'fill' : 'regular'} aria-hidden="true" /><span>Investing</span></a>
         <button className="nav-add" onClick={() => setOpen({ kind: 'tx' })} aria-label="Add entry"><Plus size={24} weight="bold" aria-hidden="true" /><span>Add entry</span></button>
       </nav>
       <main key={page === 'year' ? 'insights' : page} className={`page page-${page}`}><PageView {...view} /></main>
-      {open?.kind === 'tx' && <TxSheet data={data} tx={open.tx} onSave={put} onDelete={remove} onClosed={closed} />}
+      {open?.kind === 'tx' && <TxSheet data={data} tx={open.tx} income={open.income} onSave={put} onDelete={remove} onClosed={closed} />}
       {open?.kind === 'budget' && <BudgetSheet data={data} id={open.id} onSave={commit} onClosed={closed} />}
-      {open?.kind === 'settings' && <SettingsSheet data={data} onSave={commit} onAccount={() => setOpen({ kind: 'account' })} onClosed={closed} />}
+      {open?.kind === 'plan' && <PlanSheet data={data} id={open.id} onSave={commit} onClosed={closed} />}
+      {open?.kind === 'settings' && <SettingsSheet data={data} onSave={commit} onAccount={() => setOpen({ kind: 'account' })} onMoney={() => setOpen({ kind: 'budget', id: 'total' })} onClosed={closed} />}
       {account}
       <div className="toast-area" role="status">
         {toast && (
@@ -92,29 +99,23 @@ export function App() {
 function Welcome({ commit, signIn }: { commit: (d: Data) => boolean; signIn: () => void }) {
   const cloud = useCloud()
   const [currency, setCurrency] = useState('USD')
-  const [amount, setAmount] = useState('')
-  const [error, setError] = useState('')
   if (cloud.user && cloud.state === 'syncing') return <main className="welcome"><p role="status">Getting your entries…</p></main>
   return (
     <main className="welcome">
       <div className="stack">
         <img src="/logo.svg" alt="" width="64" height="64" />
         <h1>Know what’s safe to spend today</h1>
-        <p>Pick what you’d like to spend in a month. BudTrack sets your bills aside and tells you how much is left each day.</p>
+        <p>BudTrack holds back your bills and tells you how much is left each day, whether you’re paid monthly, weekly or whenever.</p>
       </div>
-      <form className="card stack" noValidate onSubmit={(e) => {
-        e.preventDefault()
-        const cents = parseAmount(amount)
-        if (!cents) return setError('Enter an amount above zero, like 2000')
-        if (commit({ txs: [], budgets: splitBudget(cents), currency })) void navigator.storage?.persist?.()
-      }}>
-        <AmountField label="Monthly budget" currency={currency} value={amount} onChange={(v) => { setAmount(v); setError('') }} error={error} />
+      <div className="card">
+        <MoneyForm data={null} currency={currency} save={commit} onSaved={() => void navigator.storage?.persist?.()}>
         <CurrencySelect value={currency} onChange={setCurrency} />
         <button className="btn">Start tracking</button>
         {!cloud.user && <button type="button" className="btn quiet" onClick={signIn}>Sign in or create an account</button>}
         <RestoreButton current={null} />
         {cloud.state === 'error' && <p className="error" role="alert">Couldn’t load your account: {cloud.error}</p>}
-      </form>
+        </MoneyForm>
+      </div>
     </main>
   )
 }

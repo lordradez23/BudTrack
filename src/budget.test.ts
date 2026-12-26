@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type Category, budgetTotal, cumulative, daysInMonth, expectedBills, forecast, guessCategory, insights, monthSummary, parseAmount, readData, shiftMonth, splitBudget, type Tx } from './budget'
+import { type Category, budgetTotal, cashSummary, cumulative, daysInMonth, expectedBills, forecast, guessCategory, insights, monthSummary, parseAmount, readData, shiftMonth, splitBudget, startCash, type Tx } from './budget'
 
 let n = 0
 const tx = (date: string, cents: number, category: Category = 'groceries', note = ''): Tx => ({ id: String(n++), date, cents, category, note })
@@ -54,6 +54,38 @@ describe('safe to spend', () => {
   })
 })
 
+describe('money that arrives irregularly', () => {
+  const today = '2026-12-10'
+  const cash = startCash([], 70000, 7, today)
+  const safe = (txs: Tx[], plans = [] as Parameters<typeof cashSummary>[1], day = today) => cashSummary(txs, plans, cash, day)
+  it('spreads what is in hand, and adds money the day it arrives', () => {
+    expect(safe([]).safeToday).toBe(10000)
+    expect(safe([tx(today, 7000, 'income')]).safeToday).toBe(11000)
+    expect(safe([tx('2026-12-14', 7000, 'income')]).safeToday).toBe(10000)
+  })
+  it('takes spending off today first, then carries on from what is left', () => {
+    expect(safe([tx(today, 4000)])).toMatchObject({ have: 66000, safeToday: 6000 })
+    expect(safe([tx(today, 7000)], [], '2026-12-11').safeToday).toBe(9000)
+  })
+  it('works when nothing is in hand yet', () => expect(cashSummary([], [], startCash([], 0, 7, today), today)).toMatchObject({ have: 0, safeToday: 0 }))
+  it('does not count entries twice when the balance is corrected', () => {
+    const txs = [tx('2026-12-03', 999), tx(today, 4000), tx(today, 9000, 'income')]
+    const c = startCash(txs, 50000, 7, today)
+    expect(cashSummary(txs, [], c, today).have).toBe(50000)
+    expect(cashSummary([...txs, tx(today, 1000)], [], c, today).have).toBe(49000)
+  })
+  it('holds back investments and bills only when they are close', () => {
+    const plan = (day: number) => [{ id: 'bamboo', name: 'Bamboo', cents: 7000, day }]
+    expect(safe([], plan(16)).held).toBe(7000)
+    expect(safe([], plan(17)).held).toBe(0)
+    expect(safe([], plan(3), '2026-12-29').held).toBe(14000) // still unsent for December, and due again on 3 January
+    expect(safe([tx(today, 7000, 'transfer', 'Bamboo')], plan(16))).toMatchObject({ have: 63000, held: 0 })
+    const rent = [tx('2026-10-12', 21000, 'home', 'Rent'), tx('2026-11-12', 21000, 'home', 'Rent')]
+    expect(safe(rent)).toMatchObject({ held: 21000, safeToday: 7000 })
+    expect(safe([...rent, tx(today, 21000, 'home', 'Rent')])).toMatchObject({ held: 0, safeToday: 7000 })
+  })
+})
+
 describe('forecast and insights', () => {
   it('stays quiet in the first days', () => expect(forecast([tx('2026-12-01', 500)], '2026-12-04')).toBeNull())
   it('projects daily spending but not rent', () => {
@@ -75,7 +107,8 @@ describe('category guesses', () => {
 })
 
 describe('stored data', () => {
-  const good = { txs: [tx('2026-12-01', 5)], budgets: { fun: 0 }, currency: 'USD' }
+  const good = { txs: [tx('2026-12-01', 5)], budgets: { fun: 0 }, currency: 'USD', plans: [{ id: 'bamboo', name: 'Bamboo', cents: 500, day: 31 }], cash: { cents: -5, since: '2026-12-01', days: 7 } }
+  it('reads data saved before plans and balances existed', () => expect(readData({ ...good, plans: undefined, cash: undefined })).toMatchObject({ plans: [], cash: null }))
   it('round-trips', () => expect(readData(JSON.parse(JSON.stringify(good)))).toEqual(good))
-  it.each([null, {}, { ...good, currency: '<b>' }, { ...good, budgets: { nope: 1 } }, { ...good, txs: [{ ...good.txs[0], date: '2026-02-30' }] }, { ...good, txs: [{ ...good.txs[0], cents: 1.5 }] }, { ...good, txs: [good.txs[0], good.txs[0]] }])('rejects damaged data %#', (v) => expect(() => readData(v)).toThrow())
+  it.each([null, {}, { ...good, currency: '<b>' }, { ...good, budgets: { nope: 1 } }, { ...good, txs: [{ ...good.txs[0], date: '2026-02-30' }] }, { ...good, txs: [{ ...good.txs[0], cents: 1.5 }] }, { ...good, txs: [good.txs[0], good.txs[0]] }, { ...good, plans: [{ ...good.plans[0], day: 32 }] }, { ...good, cash: { ...good.cash, days: 0 } }])('rejects damaged data %#', (v) => expect(() => readData(v)).toThrow())
 })
